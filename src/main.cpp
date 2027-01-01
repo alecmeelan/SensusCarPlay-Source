@@ -193,10 +193,20 @@ public:
       {"exported",seen.exported},{"now",seen.now},{"mapDecoder",seen.decoder},{"mapDrawn",seen.drawn},{"mapDisplay",seen.display},{"soundKind",seen.soundKind},{"sounded",seen.sounded}};
     for(auto &v:all) set(v.name,(int)v.value);
   }
+  // The iPhone's turns (turns.h), and what the display does with them: for the page Driver display
+  void readTurns() {
+    if(!shared::area) return;
+    const auto &t=shared::area->turns;
+    const int now[]={running!=1 ? 0 : t.state>shared::Starting && !shared::turning() ? (int)shared::Gone : (int)t.state,(int)t.code,(int)t.face};
+    static const char *const names[]={"turnState","turnCode","turnFace"};
+    for(int i=0;i<3;i++) if(now[i]!=turns[i]) set(names[i],turns[i]=now[i]);
+  }
+  int turns[3]={};
   void readStatus() {
     const DWORD now=GetTickCount();
-    if(running>1 || now-readAt<500) return;
-    readAt=now;
+    if(now-readAt<500) return;
+    readAt=now; readTurns();
+    if(running>1) return;
     { const int h=shared::area && shared::area->hud; if(h!=hud) { hud=h; set("hud",h); } }
     const check::Status s=shared::area ? shared::area->status : check::Status{};
     if(s.magic==check::Magic && (s.run!=seen.run || s.ms!=seen.ms || s.step!=seen.step)) {
@@ -332,6 +342,15 @@ public:
       if(what==action::EnableAutoStart && done && running!=1 && blue!=1) onProbe(action::Connect);      // from now on, not only from the next start
       return;
     }
+    if(what==action::EnableTurns || what==action::DisableTurns) {
+      // Kept for the next start; a receiver that works begins or ends with them at once
+      const wchar_t *file=boot::in(g_base,L"hud-on");
+      if(what==action::EnableTurns) boot::put(file,1); else DeleteFileW(file);
+      const bool on=boot::there(file);
+      if(shared::area) shared::area->turns.want=on;
+      set("hudTurns",on);
+      return;
+    }
     if(what==action::EnableLiveTile || what==action::DisableLiveTile) {
       if(running==1 || blue==1) return;
       const wchar_t *file=boot::in(g_base,L"tile-video");
@@ -414,7 +433,7 @@ public:
   void begin() {
     set("nativeHost",1);
     set("resizeEnabled",boot::there(boot::in(g_base,L"tile-video")));
-    voice::old=boot::there(boot::in(g_base,L"music-old")); set("oldMusic",voice::old);
+    voice::old=boot::there(boot::in(g_base,L"music-old")); set("oldMusic",voice::old); set("hudTurns",boot::there(boot::in(g_base,L"hud-on")));
     cluster::home=g_base; cluster::read(); showMap();
     hw::native::begin(g_base);
     if(shared::open()) { startDecoder(); voice::begin(); }

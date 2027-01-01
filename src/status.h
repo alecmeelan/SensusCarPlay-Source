@@ -25,7 +25,17 @@ struct Status {
 };
 }
 namespace check {
+static const wchar_t *const receiverReports[]={L"odbiornik.txt",L"odbiornik-1.txt",L"odbiornik-2.txt",L"odbiornik-3.txt"};
+static const wchar_t *const turnReports[]={L"turns.txt",L"turns-1.txt",L"turns-2.txt",L"turns-3.txt"};
 static void path(wchar_t *out,const wchar_t *base,const wchar_t *file) { wsprintfW(out,L"%sdata\\%s",base,file); }
+// The reports of the last three runs stay, or the next start would wipe out what went wrong.
+static void aside(const wchar_t *base,const wchar_t *const (&names)[4]) {
+    static wchar_t from[320],to[320];
+    auto move=(BOOL(*)(const wchar_t*,const wchar_t*))GetProcAddressW(LoadLibraryW(L"coredll.dll"),L"MoveFileW");
+    path(to,base,names[3]); DeleteFileW(to);
+    for(int i=2;i>=0;i--) { path(from,base,names[i]); path(to,base,names[i+1]); if(move) move(from,to); }
+    DeleteFileW(from);
+}
 static bool readFile(const wchar_t *base,const wchar_t *file,void *to,unsigned size) {
     wchar_t name[320];
     path(name,base,file);

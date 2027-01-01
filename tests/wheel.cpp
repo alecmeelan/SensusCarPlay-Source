@@ -121,6 +121,9 @@ int main() {
     { using namespace release; begin(L"\\x\\"); assert(!gone && fileName==L"\\x\\bluetooth-off"); step(true); back(); assert(hear()==""); asked=1; step(false); assert(hear()==""); step(true); step(true); assert(file_ && gone && shared::area->letting); { const std::string s=hear(); if(s.empty()) puts(said.c_str()); assert(s=="tBT " || (puts(s.c_str()),0)); }
       gone=false; begin(L"\\x\\"); assert(gone); back(); assert(!gone && !file_ && !asked && !shared::area->letting); assert(hear()=="tBT "); back(); assert(hear()=="");
       assert(said.find("requestBTDeactive")<said.find("requestBTActive")); }
+    // The turns hold that back: done once they let it go, and forgotten when the session went first
+    { using namespace release; static bool on; on=true; hold=[] { return on; }; asked=1; step(true); step(true); assert(hear()=="" && !gone && !file_ && held && !shared::area->letting); on=false; step(true); assert(hear()=="tBT " && gone && !held); back(); assert(hear()=="tBT " && !gone);
+      on=true; asked=1; step(true); assert(held); back(); on=false; step(true); assert(hear()=="" && !gone && !held && !asked); hold=0; }
     // The lock is not to be had, or it is full: left alone
     free_=false; rings=0; tiles::step(true,true,true); assert(!rings && !events[2]); free_=true; events[2]=0x40000-8; tiles::play(tiles::Pauses); assert(!rings && events[2]==0x40000-8); events[2]=0;
     has=false; present::over=0; present::wanted=1; tick=0; assert(present::run(0)==1); puts(said.c_str()); puts("OK");

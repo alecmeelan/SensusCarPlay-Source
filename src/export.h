@@ -38,7 +38,7 @@ static unsigned run(const wchar_t *base) {
     } while(!folder[0] && FindNextFileW(h,&entry));
     FindClose(h);
     if(!folder[0]) return 2;
-    const wchar_t *names[]={L"odbiornik.txt",L"view.log",L"bluetooth.txt",L"names.txt",L"odbiornik-1.txt",L"odbiornik-2.txt",L"odbiornik-3.txt"};
+    const wchar_t *names[]={L"odbiornik.txt",L"view.log",L"bluetooth.txt",L"turns.txt",L"turns-1.txt",L"turns-2.txt",L"turns-3.txt",L"names.txt",L"odbiornik-1.txt",L"odbiornik-2.txt",L"odbiornik-3.txt"};
     unsigned good=0;
     for(const wchar_t *name:names) { wsprintfW(from,L"%sdata\\%s",base,name); wsprintfW(to,L"%s\\%s",folder,name); if(copy(from,to)) ++good; }
     return good ? 1 : 3;

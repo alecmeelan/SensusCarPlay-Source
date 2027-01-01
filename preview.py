@@ -142,6 +142,21 @@ for full, box in ((1, (10, 56, 748, 856)), (0, (10, 200, 748, 397))):
             for setting, all_ in ((0, (0, 1, 2)), (1, (0, 1, 2, 3)), (3, (0, 1, 2)), (5, (0, 1, 3))):
                 for k in all_:
                     b = find(root, f'map{setting}{k}'); assert b.childItems()[0].property('paintedWidth') < b.width()-8, (setting, k); press(f'map{setting}{k}')
+            # The iPhone's turns: each state has its words, and they fit
+            press('hudTurns'); assert calls.pop() == action.EnableTurns
+            root.setProperty('hudTurns', 1); seen = set()
+            for state_ in range(10):
+                for more in ((0, 0), (126, 1), (126, 2), (126, 3)):
+                    root.setProperty('turnState', state_); root.setProperty('turnCode', more[0]); root.setProperty('turnFace', more[1]); QTest.qWait(5)
+                    assert words.property('text').startswith('Turns on the HUD: ') and len(words.property('text')) > 25 and 'undefined' not in words.property('text'), words.property('text')
+                    assert words.mapToItem(root, QPointF(0, words.height())).y() <= 56+856-4, (words.property('text'), words.height()); seen.add(words.property('text'))
+                    if name == 'plug' and more[1] == 1: view.grabWindow().copy(8, 56, 752, 856).save(str(base/f'out/turns-{state_}.png'))
+            assert len(seen) == (14 if state.get('running') == 1 else 1), seen
+            calls.clear(); press('hudTurns'); assert calls == [action.DisableTurns]; calls.clear()
+            for key in ('hudTurns', 'turnState', 'turnCode', 'turnFace'): root.setProperty(key, 0)
+            press('map50'); calls.clear()
+            for setting, all_ in ((0, (0, 1, 2)), (1, (0, 1, 2, 3)), (3, (0, 1, 2)), (5, (0, 1, 3))):
+                for k in all_: press(f'map{setting}{k}')
             press('zoom0'); press('zoom1'); press('mapEta')
             assert calls == [action.MapView, action.MapView+1, action.MapView+2,
                              action.MapSide, action.MapSide+1, action.MapSide+2, action.MapSide+3,

@@ -10,15 +10,17 @@
 #include "../src/cluster.h"
 #include "../src/fault.h"
 #include "../src/under.h"
+#include "../src/shared.h"
+#include "../src/bluetooth.h"
 static unsigned clock_=1000; static DWORD error_; static std::function<void()> meanwhile; static void serve(),signal_();
 DWORD GetTickCount() { return clock_; } void Sleep(DWORD ms) { clock_+=ms; serve(); signal_(); if(meanwhile) meanwhile(); } DWORD GetLastError() { return error_; } void SetLastError(DWORD e) { error_=e; }
 static std::string said; static std::wstring words(const wchar_t *f,va_list v) { std::wstring s(f); for(size_t i;(i=s.find(L"%s"))!=s.npos;) s.replace(i,2,L"%ls"); wchar_t b[400]; vswprintf(b,400,s.c_str(),v); return b; }
 void ihu_log(const wchar_t *f,...) { va_list v; va_start(v,f); for(wchar_t c:words(f,v)) said+=(char)c; va_end(v); said+='\n'; }
 int wsprintfW(wchar_t *o,const wchar_t *f,...) { va_list v; va_start(v,f); const auto s=words(f,v); va_end(v); wcscpy(o,s.c_str()); return (int)s.size(); }
 static std::vector<std::wstring> files; static unsigned long filed;
-static bool marked; static unsigned markedAt;           // the file of the HUD test
+static bool marked; static unsigned markedAt,markedTo;           // the file of the HUD test
 static unsigned date_=0x60f0631f; static int heads; DWORD GetModuleFileNameW(HANDLE h,wchar_t *o,DWORD) { assert(h==(HANDLE)61); wcscpy(o,L"DIM.exe"); return 7; }   // the program's own file
-HANDLE CreateFileW(const wchar_t *n,DWORD a,DWORD,void*,DWORD,DWORD,HANDLE) { if(!wcscmp(n,L"DIM.exe")) { assert(a==GENERIC_READ); ++heads; return (HANDLE)10; } const bool mark=wcsstr(n,L"hud-lit")!=0; if(!(a&GENERIC_WRITE)) return mark && marked ? (HANDLE)9 : INVALID_HANDLE_VALUE; if(mark) { marked=true; markedAt=GetTickCount(); } else files.push_back(n); return (HANDLE)8; } BOOL ReadFile(HANDLE h,void *to,DWORD n,DWORD *g,void*) { if(h==(HANDLE)10) { auto w=(unsigned*)to; memset(to,0,*g=n); w[0]=0x905a4d; w[15]=0x100; w[64]=0x4550; w[66]=date_; return 1; } if(h!=(HANDLE)9) return 0; memcpy(to,&markedAt,*g=4); return 1; } BOOL WriteFile(HANDLE,const void*,DWORD n,DWORD *g,void*) { filed=*g=n; return 1; }
+HANDLE CreateFileW(const wchar_t *n,DWORD a,DWORD,void*,DWORD,DWORD,HANDLE) { if(!wcscmp(n,L"DIM.exe")) { assert(a==GENERIC_READ); ++heads; return (HANDLE)10; } const bool mark=wcsstr(n,L"hud-lit")!=0; if(!(a&GENERIC_WRITE)) return mark && marked ? (HANDLE)9 : INVALID_HANDLE_VALUE; if(mark) { marked=true; return (HANDLE)12; } files.push_back(n); return (HANDLE)8; } BOOL ReadFile(HANDLE h,void *to,DWORD n,DWORD *g,void*) { if(h==(HANDLE)10) { auto w=(unsigned*)to; memset(to,0,*g=n); w[0]=0x905a4d; w[15]=0x100; w[64]=0x4550; w[66]=date_; return 1; } if(h!=(HANDLE)9) return 0; assert(n<=8); const unsigned k[2]={markedAt,markedTo}; memcpy(to,k,*g=n); return 1; } BOOL WriteFile(HANDLE h,const void *p,DWORD n,DWORD *g,void*) { if(h==(HANDLE)12) { assert(n==8); markedAt=((const unsigned*)p)[0]; markedTo=((const unsigned*)p)[1]; } else filed=n; *g=n; return 1; }
 BOOL FlushFileBuffers(HANDLE) { return 1; } DWORD GetFileSize(HANDLE,DWORD*) { return 0; } BOOL DeleteFileW(const wchar_t *n) { if(wcsstr(n,L"hud-lit")) marked=false; return 1; } HANDLE CreateThread(void*,DWORD,DWORD(*)(void*),void*,DWORD,DWORD*) { return 0; } BOOL CloseHandle(HANDLE) { return 1; }
 // ---- the memory of the program
 static std::map<unsigned,unsigned> mem; static int writes; static bool may=true;
@@ -55,13 +57,16 @@ void *GetProcAddressW(HANDLE,const wchar_t *n) { if(wcsstr(n,L"UI_ProcSharedSync
 static void *f_make(void *p) { return p; } static std::vector<std::wstring> bells; static int f_open(void*,const wchar_t *n) { return !wcscmp(n,L"UI_FUNCDB_QUEUE_SYNC_FUNCTION_14"); } static int f_bell(void*,const wchar_t *n,int) { bells.push_back(n); return 1; }
 static int f_lock(const void*,unsigned) { assert(!locked); locked=true; return 1; } static void f_unlock(const void*) { locked=false; serve(); } static void f_ring(const void *b) { if(b==tiles::bell) return; assert(locked); if(b==under::bell[0]) waits=false; if(q[3]==1) rung=true; }
 // The place on the display, as TbTArea reads it: kinds, alignment and texts of its lines
-static std::string shown; static bool deaf; static unsigned hudStatus=5; static int thrown; static std::map<unsigned,std::pair<unsigned,unsigned>> signs; static unsigned signalAt; static bool mute,slow; static int asks_; static std::map<unsigned,std::string> lines;    // by their kind: they stand until a call takes them away
+static std::string shown; static bool deaf; static unsigned hudStatus=5; static int thrown; static std::map<unsigned,std::pair<unsigned,unsigned>> signs; static unsigned signalAt; static bool mute,slow,route; static unsigned highest; static std::vector<unsigned> wordsOf; static int asks_; static std::map<unsigned,std::string> lines;    // by their kind: they stand until a call takes them away
 static std::string text(const unsigned *w) { std::string s; for(unsigned i=0;i<w[0];i++) s+=(char)(w[1+i/2]>>(i%2*16)); return s; }
 // The car's signs: which way, and when it is drawn. Then a word passes by. One that is not drawn is not shown, and all stays as it is
 static void signal_() { if(signalAt && clock_>=signalAt && !locked && !q[3]) { signalAt=0; if(!mute) { q[1]=q[2]=0; q[4]=0x8000; } } }
 static void area() {
     const unsigned *w=q+5; assert(w[0]==1 && w[4]==1); const unsigned many=w[3]; unsigned at=101; std::string s=many==4 ? "" : "way:";
     for(unsigned i=0;i<16;i++) { if(i<many && (w[5+16+i] || w[at])) s+=text(w+at)+"/"+std::to_string(w[5+32+i])+(w[5+16+i]!=1 ? "*" : "")+" "; at+=1+(w[at]*2+3)/4; }
+    if(route && w[at]!=~0u && w[at+1]==~0u) {             // the words alone: no picture, whatever is drawn
+        assert(w[at+2]==~0u && w[at+3]==0 && w[at+4]==1 && many==10 && w[1]==1); for(unsigned i=0;i<16;i++) assert(w[5+16+i]==(i<3 || i==7)); s="words: "; for(unsigned i=0,k=101;i<16;i++) { if(w[k]) s+=text(w+k)+"/"; k+=1+(w[k]*2+3)/4; }
+    }
     if(w[at+1]==1) {
         assert(w[at+2]==~0u && w[at+3]==0 && w[at+4]==1 && many==10 && w[1]==1); const bool up=hudStatus==5; const unsigned kinds[]={1,1,1,0x21,0x26,0x27,0,1,up ? 0x2au : 0,up ? 0x2cu : 0}; assert((w[5+80+7]!=0)==up); for(unsigned i=0;i<16;i++) assert(w[5+16+i]==(i<10 ? kinds[i] : 0));
         ++asks_; auto a=signs.find(w[at]); if(a!=signs.end() && clock_>=a->second.second) { s="turn "+std::to_string(a->second.first)+": "; for(unsigned i=0,k=101;i<16;i++) { if(w[k]) s+=text(w+k)+"/"; k+=1+(w[k]*2+3)/4; } } else { q[1]=0; q[2]=0; return; }
@@ -78,7 +83,8 @@ static void serve() {
         // Without a HUD the same but for its picture and that of its lanes
         if(hudStatus!=5) { assert(q[5+1]==2 && !q[5+4] && !q[5+52] && q[5+84]==1 && !q[5+86]); q[5+1]=3; q[5+4]=10; q[5+52]=1; q[5+84]=2; q[5+86]=12; }
         unsigned s=0x811c9dc5; for(unsigned i=5;i<4+q[1]/4;i++) s=(s^q[i])*0x01000193u;
-        const unsigned n=q[5+67],d=q[5+75]; assert(q[1]==363*4 && n>=1 && n<=3 && s==(n==1 ? 0x7b259b5 : n==2 ? 0xc5809a5e : 0x996d0e1d)); assert(marked);
+        const unsigned n=q[5+67],d=q[5+75]; assert(q[1]==363*4 && marked && n>=1);
+        if(route) { assert(markedTo>=n && n<2842); highest=std::max(highest,n); wordsOf.assign({q[5+69],q[5+71],q[5+73],q[5+75],q[5+76],q[5+77]}); } else assert(n<=3 && s==(n==1 ? 0x7b259b5 : n==2 ? 0xc5809a5e : 0x996d0e1d));
         if(!slow) signs[n]={d,clock_+600}; signalAt=clock_+600; memmove(q+4,q+6,361*4); q[1]=361*4; q[2]=0; q[3]=4; return;
     }
     if(to==0x170b8) { assert(q[1]==8); for(auto i=signs.begin();i!=signs.end();) i=i->first<=q[5] ? signs.erase(i) : ++i; q[1]=q[2]=0; q[3]=4; return; } if(to==0x17090) { assert(q[1]==4); ++thrown; signs.clear(); q[1]=q[2]=0; q[3]=4; return; } if(to==0x16964) { assert(q[1]==4); q[4]=hudStatus; q[1]=4; q[2]=0; q[3]=4; return; } if(to==0x17764) area(); else { assert(to==Empty); q[1]=q[2]=0; }
@@ -184,12 +190,52 @@ int main() {
       // The receiver ends. It is killed, while a sign is drawn or shown: the next one takes all away, but not after a restart of the radio
       begin(); tap=0; under::finish(); assert(own() && none() && !under::program);
       for(int i=0;i<3;i++) { asked(); signs.clear(); if(i<2) begin(); else { clock_+=5000; tap=clock_|1; for(int k=0;k<400 && !marked;k++) go(1); assert(marked && signs.size()==1); }
-        tap=0; under::stage=0; under::lit=under::aside=under::standing=under::have=under::back=false; under::asks=0; under::drop(); under::findAt=0; if(i==1) { program_(1); lines.clear(); signs.clear(); shown=""; marked=true; markedAt=clock_+99999; } under::repair(); assert(under::lit==(i!=1) && own()); under::finish(); assert(own() && none()); under::owed=false; }
+        tap=0; under::stage=0; under::lit=under::aside=under::standing=under::have=under::back=false; under::asks=0; under::drop(); under::findAt=0; if(i==1) { program_(1); lines.clear(); signs.clear(); shown=""; marked=true; markedAt=clock_+99999; markedTo=3; } under::repair(); assert(under::lit==(i!=1) && own()); under::finish(); assert(own() && none()); under::owed=false; }
       // No HUD: the same three on the driver display only. No answer that we can read, or too late: nothing is written. Any other word in what we have read of the way arrows are drawn: neither
       signs.clear(); asked(); go(100);
       for(unsigned k:{1,0,3}) { hudStatus=k; asks_=0; tap=clock_|1; for(int i=1;i<=3;i++) { std::string t=turn(i); t.resize(t.size()-16); until(t,16000); } while(tap) go(1); go(8); assert(own() && none() && asks_==9); go(100); asked(); }
       hudStatus=~0u; tap=clock_|1; { const int n=shows; go(400); assert(!tap && shows==n && own()); hudStatus=5; tap=(clock_-50000)|1; go(3); assert(!tap && shows==n);
         for(auto &d:under::drawing) { go(100); mem[d.at+8]^=1; tap=clock_|1; go(200); assert(!tap && shows==n && own() && !marked); mem[d.at+8]^=1; } }
+      // ---- the turns of the phone's route: its messages as they came in a car, through the reading of them and the shared memory to the display
+      { static shared::Area room; shared::area=&room; using blue::guide; static bool plugged; plugged=true; static unsigned seconds; seconds=0; blue::turns=true;
+        auto say=[](unsigned id,std::vector<unsigned char> d) { d.insert(d.begin(),{0x40,0x40,0,(unsigned char)(d.size()+6),(unsigned char)(id>>8),(unsigned char)id}); blue::message(d.data(),(unsigned)d.size()); };
+        auto way=[&](int state,int index,int metres,const char *t="",int unit=-1) { std::vector<unsigned char> b={0,5,0,1,(unsigned char)state,0,6,0,13,0,(unsigned char)index,0,8,0,10,0,0,(unsigned char)(metres>>8),(unsigned char)metres}; if(*t) { b.insert(b.end(),{0,(unsigned char)(5+strlen(t)),0,11}); b.insert(b.end(),t,t+strlen(t)+1); } if(unit>=0) b.insert(b.end(),{0,5,0,12,(unsigned char)unit}); say(0x5201,b); };
+        auto bend=[&](int index,int type,int angle=1000) { say(0x5202,{0,6,0,1,0,(unsigned char)index, 0,5,0,3,(unsigned char)type, 0,7,0,4,'R','d',0, 0,6,0,11,(unsigned char)(angle>>8),(unsigned char)angle}); };
+        auto line=[] { blue::open_=true; blue::link.dead=false; blue::link.known=blue::link.trusted=guide.asked=true; blue::link.sent=blue::link.acked=0; };
+        // As turns.h and the receiver do it between them
+        static std::vector<std::string> seen; seen.clear(); meanwhile=[] { static Turn t; guidance::fill(t,plugged && blue::fine()); shared::putTurn(t); if(seen.empty() || seen.back()!=shown) seen.push_back(shown); };
+        auto feed=[](Turn &t) { shared::getTurn(t); return t.active!=0; };
+        auto clear=[&]{ return own() && none() && shown.find("turn")==shown.npos && shown.find("words")==shown.npos; };
+        auto gone=[&](unsigned most){ const unsigned t=clock_; while(!clear()) { go(1); assert(clock_-t<=most); } };
+        // Nothing of it without the setting: then there is no turn, and nobody even looks for the program
+        under::turns=feed; route=true; guidance::reset(); line(); on=want=false; go(50); assert(!under::program && under::face==under::Nothing);
+        // No way and loading in turns, then eight maneuvers at once and the way. Each sign is drawn while the one before stands, and is forgotten only then
+        way(0,0,0); way(3,0,0); go(20); assert(!under::live); const int types[]={11,2,2,2,2,2,1,1}; for(int i=0;i<8;i++) bend(i,types[i]);
+        way(1,0,10,"30",4); until("turn 0: 30 ft/Rd/30 ft Rd/",16000); assert(under::face==under::Shown && marked && !own() && (wordsOf==std::vector<unsigned>{1,0,0,0,19,1})); go(1500); assert(shown=="turn 0: 30 ft/Rd/30 ft Rd/" && signs.size()==1);      // a minute without a word
+        seen.clear(); way(1,1,480,"0.3",1); go(150); way(1,1,90,"300",4); go(100); way(1,2,90,"300",4); go(100); way(4,7,1500); go(150); way(3,7,1500); go(20); way(1,7,1400); go(100);
+        if(seen!=std::vector<std::string>{"turn 0: 30 ft/Rd/30 ft Rd/","turn 2: 0.3 mi/Rd/0.3 mi Rd/","turn 2: 300 ft/Rd/300 ft Rd/","turn 6: 1.5 km/Rd/1.5 km Rd/","turn 6: 1.4 km/Rd/1.4 km Rd/"}) { for(auto &s:seen) printf("seen: %s\n",s.c_str()); assert(0); }
+        assert(highest==3 && markedTo==3 && signs.size()==1 && signs.count(3) && (wordsOf==std::vector<unsigned>{1,12,0,6,19,1}));      // two turns to the right are one picture
+        // A roundabout: the words alone if its way out is not told, else the ring. Then straight on
+        bend(8,30); way(1,8,200); go(150); assert(shown=="words: Roundabout, exit 3/200 m/Rd/Roundabout, exit 3 200 m Rd/"); bend(9,30,90); way(1,9,200); go(150); assert(shown=="turn 2: Roundabout, exit 3/200 m/Rd/200 m Rd/" && (wordsOf==std::vector<unsigned>{16,3,0,2,19,12})); way(1,0,10); go(150); assert(highest==5 && signs.size()==1);
+        // The route ends; the cable is pulled; the line goes; the phone is deaf: all is the car's again within seconds
+        way(0,0,0); gone(4000); assert(!under::live); go(100);
+        for(int k=0;k<3;k++) { way(1,1,300); until("turn 2: 300 m/Rd/300 m Rd/",16000); const unsigned sent=blue::link.sent; if(k==0) plugged=false; if(k==1) blue::open_=false; if(k==2) { ++blue::link.sent; blue::link.waitAt=clock_; } gone(k==2 ? 5500 : 1500); blue::link.sent=(blue::u8)sent; plugged=true; line(); way(0,0,0); go(100); }
+        // The car's own directions: ours are gone at once and theirs stand whole. Ours come again when those have been gone for a while
+        way(1,1,300); until("turn 2: 300 m/Rd/300 m Rd/",16000); signs[2842]={2,0}; hmi(1,{"300 m","Left","#","a","b","c","d","e","f","g"}); go(8); assert(own() && !marked && signs.size()==1 && signs.count(2842) && !shown.find("way:300 m/3 Left/4 #/5* a/6") && under::face==under::Yields); go(1000); assert(shown.find("turn")==shown.npos && under::face==under::Yields); hmi(0,{"Position","A","#",""}); until("turn 2: 300 m/Rd/300 m Rd/",32000); assert(signs.count(2842)); signs.erase(2842);
+        // The test of the HUD in between: its requests are those of always, and the turns come again after it
+        route=false; clock_+=5000; tap=clock_|1; until(turn(1),16000); assert(under::stage && !under::live); tap=0; go(1); while(!none()) go(1); route=true; until("turn 2: 300 m/Rd/300 m Rd/",16000);
+        // Many turns: the numbers stay low, and all are forgotten before they begin anew
+        highest=0; bool most=false; for(int i=0;i<450;i++) { way(1,i%2 ? 7 : 1,300); go(90); most|=highest==200; assert(signs.size()<=2); } assert(most && highest==200 && !signs.empty() && signs.rbegin()->first<100 && (shown=="turn 6: 300 m/Rd/300 m Rd/"));
+        // The receiver is killed: the next one takes all of them away. Also with the file of a version that knew the test only
+        for(int i=0;i<5;i++) { way(1,i%2 ? 7 : 1,300); go(70); } { const unsigned to=markedTo; assert(to>5 && signs.count(to)); under::live=0; under::lit=under::aside=under::standing=under::have=under::back=false; under::asks=0; under::drop(); under::findAt=0; under::turns=0; under::repair(); assert(under::lit && under::used==to); go(100); assert(clear()); }
+        // No HUD: the driver display only. A display that does not take it: three times, then not again on this route, and nothing stands there
+        under::turns=feed; hudStatus=1; way(1,1,300); until("turn 2: 300 m/Rd/",16000); way(0,0,0); gone(4000); hudStatus=5;
+        way(1,1,300); until("turn 2: 300 m/Rd/300 m Rd/",16000); deaf=true; way(1,7,300); go(200); assert(!under::live && under::spent && under::face==under::Fails_ && !q[3]); go(200); deaf=false; go(300); assert(clear() && !under::live); way(0,0,0); go(100); way(1,1,300); until("turn 2: 300 m/Rd/300 m Rd/",16000);
+        // Another build: nothing is sent, and it is said
+        way(0,0,0); gone(4000); go(100); mem[under::drawing[0].at+8]^=1; way(1,1,300); go(300); assert(under::face==under::Fails_ && clear()); mem[under::drawing[0].at+8]^=1; way(0,0,0); go(100);
+        // The receiver ends in the middle
+        way(1,1,300); until("turn 2: 300 m/Rd/300 m Rd/",16000); under::finish(); assert(clear() && !under::program);
+        assert(said.find("Rd")==said.npos); blue::turns=route=false; meanwhile=0; under::turns=0; shared::area=0; asked(); go(100); }
       under::hud=0; cluster::home=0; asked(); lines.clear(); program_(); }
     // The other build is known as well, and does all the same; one of them with a sum of the other is not
     auto look=[&]{ under::never=false; under::findAt=0; said=""; go(100); }; auto told=[&](const char *t){ return said.find(t)!=said.npos; }; const std::string all=said;

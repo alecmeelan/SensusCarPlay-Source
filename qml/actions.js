@@ -13,6 +13,9 @@ var LegacyOutput = 10;
 
 var HudTest = 13;
 
+var EnableTurns = 11;
+var DisableTurns = 12;
+
 var EnableLiveTile = 14;
 var DisableLiveTile = 15;
 

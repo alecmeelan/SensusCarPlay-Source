@@ -10,6 +10,7 @@ static unsigned begun;
 #include "places.h"
 #include "traces.h"
 #include "names.h"
+#include "turns.h"
 #include "live.h"
 extern "C" int ihu_main(void) {
     static wchar_t base[260],file[320];
@@ -19,11 +20,25 @@ extern "C" int ihu_main(void) {
     SetLastError(0);
     CreateMutexW(0,FALSE,L"SensusCarPlayBluetoothRun");
     if(GetLastError()==183) return 1;
+    // The word that the receiver gives for the turns of the iPhone
+    bool turning=false;
+    for(const wchar_t *c=ihu_cmdline;c && *c;c++) if(c[0]=='t' && c[1]=='u' && c[2]=='r' && c[3]=='n' && c[4]=='s') turning=true;
+    if(turning) {
+        check::path(file,base,check::turnReports[0]);
+        check::aside(base,check::turnReports);
+        ihu_log_to_file(file);
+        begun=GetTickCount();
+        ihu_log(L"[turns] SensusCarPlay 1.0.21-hud6");
+        live::begin(base,check::turnReports,4,0);
+        if(shared::open()) turns::run();
+        live::finish();
+        return 0;
+    }
     check::path(file,base,L"bluetooth.txt");
     DeleteFileW(file);
     ihu_log_to_file(file);
     begun=GetTickCount();
-    ihu_log(L"[bluetooth] SensusCarPlay 1.0.21-beta");
+    ihu_log(L"[bluetooth] SensusCarPlay 1.0.21-hud6");
     static const wchar_t *const reports[]={L"bluetooth.txt"};
     live::begin(base,reports,1,0);
     source::repair(base);                                 // a test cut short last time may have left the car's internet switched

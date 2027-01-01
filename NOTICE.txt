@@ -4,6 +4,7 @@ Host adapted from AYastrebov sensus-apps Stopwatch and Slint Showcase, MIT (LICE
 Runtime from OpenIHU by X119, MIT (LICENSE-sdk.txt).
 Build tools, division runtime, firewall layout, car sound, microphone, day and night signal, driver display, Bluetooth and hotspot from SensusAndroidAutoPlus by aaayd, GPL-3.0.
 Turn arrows on the windshield and driver display (HUD test): calls and their order from SensusAndroidAutoPlus pull requests 50 (donaldchi) and 60 (cozalp), GPL-3.0, and sensus-hud-research by elliotnash, MIT (LICENSE-hud.txt); cars without a HUD after the branch hud-guidance by kolsys, GPL-3.0.
+The iPhone's turns on the windshield and driver display: the store of maneuvers, the numbers for the signs and the way they are shown after the branch hud-live by kolsys, GPL-3.0; the order of the signs after SensusAndroidAutoPlus pull request 60 (cozalp), GPL-3.0; the names of the parameters after mib2q-carplay-rgi (LuKa).
 Checksum of the radio's DiPO.exe from Sensus-CarPlay-Core by nis057489.
 Cryptography: BearSSL by Thomas Pornin, MIT (LICENSE-bearssl.txt). Ed25519 after TweetNaCl, public domain.
 Source: https://github.com/klusekP/SensusCarPlay-Source

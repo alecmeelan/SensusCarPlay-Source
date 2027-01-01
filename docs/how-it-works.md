@@ -183,6 +183,13 @@ whole code. The program has to be server 14 as well: that number is in each call
 Seen in a car: one car only, with a HUD of kind 5, parked, the build of 2020-08-19. All three fixed arrows (straight on, right, left) were shown. Not tried in a car: this code with the build of 2021-07-15, a car without a HUD,
 and live turns from the phone, which the test does not do.
 
+**The iPhone's turns** ([turns.h](../src/turns.h), [guidance.h](../src/guidance.h), `guide()` in [under.h](../src/under.h); Settings, Driver display, "Turns on the HUD", off at first). On the cable the radio's own program holds the phone's iAP2 line, so
+`SensusCarPlayBluetooth.exe` runs beside the receiver and offers the phone a second one by Bluetooth. It asks for the turns (5200), makes each 5201 (the route) and 5202 (a maneuver) into a sign and its words, and puts that into the shared memory. The receiver shows it with the calls of the HUD test:
+a new sign is drawn while the one before stands, and that one is forgotten once the new one is shown. What is not told, such as the way out of a roundabout, gets words and no arrow.
+A turn is taken away when the phone stops leading (after 3 s), when CarPlay or the Bluetooth line ends, when the car's own directions come, or when a packet of ours is not acknowledged for 4 s; if nothing was heard for 10 s the turns are asked for again to find out.
+The phone wants the car's Bluetooth to let go of it in each session. That is held back while this line is used, but not in a phone call: then it is let go as always, and the turns are off until the phone is plugged in again.
+Seen in a car: the messages over Bluetooth beside CarPlay on the cable for three minutes, and the three arrows of the test. Not yet both together, nor any other sign. An iPhone that is paired already did not open our line: it has to forget the car and be paired anew before it is plugged in.
+
 `DIMManager.exe` takes the cover as a file, `data\cover-0` and `cover-1` by turns. It makes a PNG of 100 by 100 of any other kind, and passes a PNG on as it is. So we make that PNG ourselves ([thumb.h](../src/thumb.h)): 72 by 72
 and clear, with a cover of 52 by 52 at its right, 8 below the upper edge. The place grows with the picture; with 100 it was higher than with "Position". Without a cover it is clear all over, and the place stays as it is. The phone often gives an empty picture first; the right one
 replaces it when `DiPO.exe` has it.

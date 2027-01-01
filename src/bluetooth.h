@@ -10,11 +10,14 @@
 // What is said: after LIVI, iap2-link, iap2-csm and livi-helper-stack (bt.rs, ident.rs, bringup.rs).
 // The report gets kinds and sizes of messages. No names, addresses or proofs.
 #include "chip.h"
+#include "guidance.h"
 namespace blue {
 using U=unsigned; using u8=unsigned char;
-enum : U { Ours=0x53435031, Frame=0x7db, Credits=7, Security=0x12, Uuid=0x12, Services=2, Limit=420000 };
-enum Kind { Asks=1, Open=2, Closed=4, Data=5 };           // of the library's events
+enum : U { Ours=0x53435031, Frame=0x7db, Credits=7, Security=0x12, Uuid=0x12, Services=2, Limit=420000,
+    Display=42, Silence=4000, Deaf=30000, AskAgain=30000, AskSoon=10000, Lines=400 };     // the turns (turns.h): ms without a receipt until nothing it has said counts, and until the line is given up; ms of quiet after which it is asked again, and while a turn is shown; lines in the report
+enum Kind { Asks=1, Open=2, Closed=4, Data=5, Sent=6 };           // of the library's events
 enum Step { Starting=1, Waiting, Opened, Answers, Known, Trusted, Wanted, Told, Started };
+static volatile bool off;                                 // the turns: the car's Bluetooth has let go of the phone
 static U best,code;                                       // how far a phone came; the car's error
 static void reach(U s) { if(s>best) best=s; }
 static struct {
@@ -55,7 +58,10 @@ static int onEvent(const u8 *e) {
 // ---- the line to the phone: iAP2 packets
 static U user,service[Services],channel[Services],current;
 static bool up,open_;                                     // the services are there; a phone holds one open
-static struct { bool on,marked,up,synced,known,trusted,dead; U markAt,marks,synAt,syns,variant,most; u8 sent,seen; } link;
+// acked: the last packet of ours that the phone has acknowledged; waitAt: since when the next one waits for that; plain: our wish as LIVI has it
+static struct { bool on,marked,up,synced,known,trusted,dead,plain; U markAt,marks,synAt,syns,variant,most,waitAt; u8 sent,seen,acked; } link;
+static U unacked() { return (u8)(link.sent-link.acked); }
+static bool stalled(U most) { return unacked() && GetTickCount()-link.waitAt>=most; }
 static u8 raw[65536],text[65536];
 static U rawSize,textSize;
 static U heardAt;                                         // when the phone last said something
@@ -101,14 +107,18 @@ static void packet(U control,U session,const u8 *p,U n) {
 }
 static const u8 Marker[]={0xff,0x55,2,0,0xee,0x10};
 static void marker() { link.markAt=GetTickCount(); ++link.marks; out_(Marker,sizeof Marker); }
+static bool turns;                                        // this run is for the turns (turns.h): nothing of CarPlay without a cable is said then
+static struct { bool proof,asked,with; U routes,moves,lines,state,index; } guide;      // the phone has asked for the proof; the turns were asked for on this line, and when CarPlay was on already; how many messages came; what the report has of them
 static void syn() {
     // At most 4 packets under way, again after 1500 ms and up to 5 times, receipts after 100 ms or 2 packets;
     // then the sessions: messages, accessories, files
     static const u8 wish[]={1,4,255,255,1500>>8,1500&255,0,100,5,2, 10,0,2, 11,2,1, 12,1,2};
-    link.synAt=GetTickCount(); ++link.syns;
-    packet(0x80,0,wish,sizeof wish);
+    // The turns: up to 32 under way, again after 5 s and up to 30 times, so that the phone's end outlives a line that is held up
+    static const u8 patient[]={1,32,255,255,5000>>8,5000&255,0,100,30,2, 10,0,2, 11,2,1, 12,1,2};
+    link.synAt=GetTickCount(); if(++link.syns>6) link.plain=true;
+    packet(0x80,0,turns && !link.plain ? patient : wish,sizeof wish);
 }
-static void begin() { asksWifi=offered=told_=lived=false; startedAt=tries_=0; memset(&link,0,sizeof link); link.on=true; link.most=1500; rawSize=textSize=0; storeSize=storeAt=good=refusedAt=refusals=0; piece=480; heardAt=GetTickCount(); marker(); }
+static void begin() { guide.proof=guide.asked=false; guidance::reset(); asksWifi=offered=told_=lived=false; startedAt=tries_=0; memset(&link,0,sizeof link); link.on=true; link.most=1500; rawSize=textSize=0; storeSize=storeAt=good=refusedAt=refusals=0; piece=480; heardAt=GetTickCount(); marker(); }
 static void tick() {
     if(!link.on || link.up || link.dead) return;
     const U t=GetTickCount();
@@ -131,7 +141,7 @@ struct Message {
     void send() {
         b[2]=(u8)(n>>8); b[3]=(u8)n;
         const U most=link.most<1500 ? link.most : 1500;
-        for(U at=0;at<n;) { const U k=n-at<most ? n-at : most; ++link.sent; packet(0x40,10,b+at,k); at+=k; }
+        for(U at=0;at<n;) { const U k=n-at<most ? n-at : most; if(!unacked()) link.waitAt=GetTickCount(); ++link.sent; packet(0x40,10,b+at,k); at+=k; }
     }
 };
 static Message m;
@@ -144,10 +154,15 @@ static void identify() {
     static const char Name[]="SensusCarPlay";
     m.start(0x1d01);
     m.word(0,Name); m.word(1,Name); m.word(2,Name); m.word(3,"0123456"); m.word(4,"1.0.0"); m.word(5,"1.0");
-    m.bytes(6,sends,all ? sizeof sends : 0); m.bytes(7,receives,all ? sizeof receives : 0);
+    // For the turns only what an iPhone took in a car
+    static const u8 asks[]={0x52,0x00,0x52,0x03},tells[]={0x52,0x01,0x52,0x02};
+    if(turns) { m.bytes(6,asks,sizeof asks); m.bytes(7,tells,sizeof tells); }
+    else { m.bytes(6,sends,all ? sizeof sends : 0); m.bytes(7,receives,all ? sizeof receives : 0); }
     m.one(8,0); m.two(9,0); m.word(12,"en"); m.word(13,"en");
     U at=m.open(17); m.two(0,0); m.word(1,"blue"); m.flag(2); m.bytes(3,mac,6); m.shut(at);
-    if(all) { at=m.open(24); m.two(0,1); m.word(1,net.name[0] ? net.name : Name); m.flag(2); m.flag(4); m.shut(at); }
+    // A display for directions, as kolsys tells it (NOTICE.txt)
+    if(turns) { at=m.open(30); m.two(0,Display); m.word(1,"RouteGuidance"); m.two(2,64); m.two(4,64); m.two(6,8); m.shut(at); }
+    else if(all) { at=m.open(24); m.two(0,1); m.word(1,net.name[0] ? net.name : Name); m.flag(2); m.flag(4); m.shut(at); }
     ihu_log(L"[bluetooth] tells who we are, way %u",link.variant);
     m.send();
 }
@@ -161,9 +176,34 @@ struct Parts {
         return true;
     }
 };
+// ---- the turns: they are asked for, and kept in guidance.h. Names of roads, places and apps come as well and are never written down
+static volatile bool wired;                               // CarPlay runs on the cable
+static void askTurns() {
+    m.start(0x5200); m.two(0,Display); m.flag(1); m.flag(2); m.send();
+    guide.asked=true; guide.with=wired;
+    if(guide.lines<Lines) { ++guide.lines; ihu_log(L"[turns] 5200 sent: the turns are asked for, CarPlay on the cable %u",(U)wired); }
+}
+// In a parked car 5201 came once a minute only, so the age of the last one says nothing. But each packet of ours is acknowledged, at once: when it is quiet the phone is asked
+// again, and without a receipt the line is dead. It took the same question five times in a car. On the move the distance changes more often than this
+static void remind() {
+    if(!open_ || link.dead || !guide.asked || unacked()) return;
+    const U t=GetTickCount();
+    if((wired && !guide.with) || t-heardAt>=(guidance::nav.last.active ? AskSoon : AskAgain)) askTurns();
+}
+static bool fine() { return open_ && link.known && (!guide.proof || link.trusted) && guide.asked && !link.dead && !stalled(Silence); }
+static void guidance_(bool route,const Parts &p) {
+    using guidance::nav; int type=0,index=0;
+    if(!(route ? guide.routes : guide.moves)++) ihu_log(L"[turns] the first %u, CarPlay on the cable %u",route ? 5201u : 5202u,(U)wired);
+    if(route) guidance::route(p); else index=guidance::maneuver(p,type);
+    if(guide.lines>=Lines || (route && (U)nav.state==guide.state && (U)nav.current==guide.index)) return;
+    ++guide.lines;
+    if(route) { guide.state=(U)nav.state; guide.index=(U)nav.current; ihu_log(L"[turns] route: state %d, maneuver %d, %d m to it, written by the phone %u",nav.state,nav.current,(int)nav.metres,(U)(nav.far[0]!=0)); }
+    else ihu_log(L"[turns] maneuver %d: type %d",index,type);
+}
 static void message(const u8 *b,U n) {
     const U id=b[4]<<8|b[5];
     Parts p={b+6,n-6,0,0,0};
+    if(turns && (id==0x5201 || id==0x5202)) { if(link.known && guide.asked) guidance_(id==0x5201,p); return; }
     ihu_log(L"[bluetooth] message %x, %u bytes",id,n);
     if(id==0x1d00) identify();
     else if(id==0x1d02) { link.known=true; reach(Known); }
@@ -171,8 +211,9 @@ static void message(const u8 *b,U n) {
         U bad=0;
         while(p.next()) if(p.id<32) bad|=1u<<p.id;
         ihu_log(L"[bluetooth] the phone refuses way %u, fields %x",link.variant,bad);
-        if(link.variant++) link.dead=true; else identify();
+        if(turns || link.variant++) link.dead=true; else identify();
     } else if(id==0xaa00) {
+        guide.proof=true; guide.asked=false;                           // what was asked before the proof does not count
         const u8 *at=0; const U k=chip::certificate(at);
         if(!k) { link.dead=true; return; }
         m.start(0xaa01); m.bytes(0,at,k); m.send();
@@ -197,6 +238,7 @@ static void message(const u8 *b,U n) {
         if(startedAt && (int)(GetTickCount()-startedAt)>10000) startedAt=0;    // it offers it once more
         offered=true; reach(Wanted);
     }
+    if(turns && link.known && (!guide.proof || link.trusted) && !guide.asked && !link.dead) askTurns();
 }
 // The car does not tell its hotspot's channel. A computer in the hotspot saw 6, so that is told most of the time.
 static U channelOf(U n) { static const u8 list[]={6,6,6,1,6,11,6,36,6}; return list[n%sizeof list]; }
@@ -240,6 +282,8 @@ static void messages(const u8 *p,U n) {
 static void take(const u8 *b,U size) {
     const U control=b[4],n=size>9 ? size-10 : 0;
     const u8 *p=b+9;
+    if(turns && control&0x10 && !link.up && !link.plain) { link.plain=true; syn(); return; }      // it may not like our patience
+    if(control&0x40) { const u8 k=(u8)(b[6]-link.acked); if(k && k<=unacked()) { link.acked=b[6]; link.waitAt=GetTickCount(); } }
     if(control&0x10) { ihu_log(L"[bluetooth] the phone puts an end to it"); link.dead=true; return; }
     if(control&0x80) {
         if(n>=10 && p[0]==1 && !(link.synced && link.up)) { const U most=p[2]<<8|p[3]; link.synced=true; link.seen=b[5]; link.most=most>10 ? most-10 : 1; }
@@ -280,6 +324,7 @@ static const u8 Numbers[Services][16]={{0,0,0,0,0xde,0xca,0xfa,0xde,0xde,0xca,0x
     {0xec,0x88,0x43,0x48,0xcd,0x41,0x40,0xa2,0x97,0x27,0x57,0x5d,0x50,0xbf,0x1f,0xd3}};                             // "CarPlay is to be had here"
 static void down() {
     if(!up) return;
+    if(turns && fine()) { m.start(0x5203); m.two(0,Display); m.send(); pump(); ihu_log(L"[turns] 5203 sent: no more turns"); Sleep(200); pump(); }
     const int c=open_ ? api.close(channel[current]) : 0;
     int s=0; for(U i=Services;i--;) if(service[i]) s|=api.endService(user,service[i]);
     const int u=api.endUser(user),e=api.cleanup();
@@ -296,7 +341,7 @@ static bool bringUp() {
         if(e) api.cleanup();
         else {
             up=true;
-            for(U i=0;i<Services;i++) {
+            for(U i=0;i<(turns ? 1u : Services);i++) {    // the second one invites to CarPlay without a cable
                 step=3; int k=api.addChannel(user,Frame,0,Ours+i,&service[i],&channel[i],Security,Credits);
                 if(!k) { step=4; k=api.addRecord(Uuid,0,service[i],Numbers[i],i ? L"CarPlay" : L"Wireless iAP",L"",L"",0,&record); }
                 ihu_log(L"[bluetooth] service %u, step %u: %d",i,step,k);
@@ -311,7 +356,7 @@ static bool bringUp() {
     return !e;
 }
 static void handle(const Event &v) {
-    if(v.kind!=Data) ihu_log(L"[bluetooth] service %u: %s, state %d, kind %u",v.which,v.kind==Asks ? L"a phone asks" : v.kind==Open ? L"open" : v.kind==Closed ? L"closed" : L"something else",v.state,v.kind);
+    if(v.kind!=Data && !(turns && v.kind==Sent)) ihu_log(L"[bluetooth] service %u: %s, state %d, kind %u",v.which,v.kind==Asks ? L"a phone asks" : v.kind==Open ? L"open" : v.kind==Closed ? L"closed" : L"something else",v.state,v.kind);
     if(v.kind==Asks) {
         const int e=open_ && v.which!=current ? api.reject(channel[v.which]) : api.accept(channel[v.which]);
         ihu_log(L"[bluetooth] answered: %d (0 is good, 2 under way)",e);
@@ -332,8 +377,9 @@ template<class Stop,class Tell,class Ready,class There> static void run(Stop sto
     U began=GetTickCount(); const U first=began; U closedAt=0,tries=0,lostSeen=0; bool was=false;
     best=Starting; told();
     if(library()) {
-        while(!stop() && GetTickCount()-began<Limit) {
-            if(!up) { if(!bringUp()) { if(++tries==5) break; told(); for(U i=0;i<20 && !stop();i++) Sleep(100); continue; } reach(Waiting); tries=0; closedAt=0; was=false; }
+        while(!stop() && (turns || GetTickCount()-began<Limit)) {
+            if(turns && off) { if(up) { ihu_log(L"[turns] the car's Bluetooth lets go of the phone: our service goes, too"); down(); } told(); Sleep(50); continue; }
+            if(!up) { if(!bringUp()) { if(++tries>=5 && !turns) break; for(U i=0;i<(tries<5 ? 20u : 300u) && !stop();i++) { told(); Sleep(100); } continue; } reach(Waiting); tries=0; closedAt=0; was=false; }
             while(__atomic_load_n(&in,__ATOMIC_ACQUIRE)!=out) { memcpy(&v,&ring[out%Room],sizeof v); __atomic_store_n(&out,out+1,__ATOMIC_RELEASE); handle(v); }
             const U l=__atomic_load_n(&lost,__ATOMIC_RELAXED); if(l!=lostSeen) { lostSeen=l; ihu_log(L"[bluetooth] %u events are lost",l); }
             if(was && !open_) closedAt=GetTickCount()|1;
@@ -341,8 +387,13 @@ template<class Stop,class Tell,class Ready,class There> static void run(Stop sto
             was=open_;
             const int at=there();
             pump(); tick(); lead(ready(),at); told();
+            if(turns) {
+                remind();
+                // Refused, or deaf for long: our end of the line is closed, and the service is there anew after a moment
+                if(open_ && (link.dead || stalled(Deaf))) { ihu_log(L"[turns] the line is closed by us: %d, dead %u, not acknowledged %u",api.close(channel[current]),(U)link.dead,unacked()); open_=link.on=false; }
+            }
             if(at==2) { began=GetTickCount()-Limit+90000; closedAt=0; }    // when it has left, it may come again for so long
-            if(open_ && best>=Answers && best<Wanted && (int)(GetTickCount()-heardAt)>45000) { ihu_log(L"[bluetooth] the phone says nothing more"); break; }
+            if(!turns && open_ && best>=Answers && best<Wanted && (int)(GetTickCount()-heardAt)>45000) { ihu_log(L"[bluetooth] the phone says nothing more"); break; }
             if(closedAt && at!=2 && (int)(GetTickCount()-closedAt)>10000) down();    // made anew: whether it goes on listening is not known
             Sleep(50);
         }

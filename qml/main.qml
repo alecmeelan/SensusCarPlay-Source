@@ -18,7 +18,7 @@ Item {
     property int videoY: 0
     // The radio keeps the touches in the upper part of the open tile (banner), but its own titles are only 66 high. Ours is too, and
     // what is below it begins 6 lines later: so much higher than the part that can be touched. Buttons stay in that part.
-    property string version: "1.0.21 beta"
+    property string version: "1.0.21 hud6"
     property int activePane: 0
     property int nativeHost: 0
     property int running: 0
@@ -134,6 +134,20 @@ Item {
     onNowChanged: page=0
     onFullChanged: if(!full && now) page=0
     onActivePaneChanged: if(!activePane && now) page=0
+    property int hudTurns: 0                             // the iPhone's turns on the windshield and the driver display
+    // How far they are, a number to it, and what the display does with them (shared.h, under.h)
+    property int turnState: 0
+    property int turnCode: 0
+    property int turnFace: 0
+    property string turnWords: "Turns on the HUD: "+(running!==1 ? "tap Connect to begin." : ["starting.", "starting.",
+        "waiting for the iPhone. Before you plug it in, forget this car in the iPhone's Bluetooth settings and pair it again.",
+        now ? "the iPhone is connected. Start a route on it." : "the iPhone is connected. Now plug in the cable and start a route.",
+        turnFace===1 ? "the iPhone sends turns, and the car shows them." : turnFace===2 ? "the iPhone sends turns. They wait while the car's own navigation leads." : turnFace===3 ? "the iPhone sends turns, but the driver display does not take them." : "the iPhone sends turns.",
+        "the iPhone or the car's chip refused the connection.",
+        "the car's Bluetooth did not let us in, error "+turnCode+". Trying again.",
+        "off until you plug the iPhone in again. A call came, or it was not connected for turns. Unplug it, wait until it is connected here, then plug it in.",
+        "the iPhone does not answer. Trying again.",
+        turnCode ? "their program did not start, error "+turnCode+"." : "their program stopped. It is started again."][turnState] || "")
     property int hud: 0                                  // the test of the turn arrows runs
     property string words: hud && running===1 ? "HUD test: stay parked and look at the driver display and the windshield. It ends by itself after about a minute." : libraries && running!==1 && blue!==1 ? libraryGuide : blue ? blueGuide : guide
     // Keep graphics static and use the system font on the head unit.
@@ -400,16 +414,23 @@ Item {
                         }
                     }
                 }
-                Rectangle {
-                    objectName: "mapEta"
-                    width: parent.width; height: 70; radius: 22; color: surface; opacity: libraries===1 ? 0.5 : 1
-                    Text { x: 22; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 24; color: "white"; text: "Arrival time" }
-                    Rectangle {
-                        anchors.right: parent.right; anchors.rightMargin: 24; y: 7; width: 98; height: 56; radius: 28
-                        color: mapEta ? positive : "#525257"
-                        Rectangle { x: mapEta ? 46 : 4; y: 4; width: 48; height: 48; radius: 24; color: "white" }
+                Row {
+                    width: parent.width; spacing: 8
+                    Repeater {
+                        model: 2
+                        Rectangle {
+                            property bool checked: index ? !!hudTurns : !!mapEta
+                            objectName: index ? "hudTurns" : "mapEta"
+                            width: (parent.width-8)/2; height: 70; radius: 22; color: surface; opacity: libraries===1 ? 0.5 : 1
+                            Text { x: 22; width: parent.width-150; anchors.verticalCenter: parent.verticalCenter; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 14; font.pixelSize: 24; color: "white"; text: index ? "Turns on the HUD" : "Arrival time" }
+                            Rectangle {
+                                anchors.right: parent.right; anchors.rightMargin: 24; y: 7; width: 98; height: 56; radius: 28
+                                color: checked ? positive : "#525257"
+                                Rectangle { x: checked ? 46 : 4; y: 4; width: 48; height: 48; radius: 24; color: "white" }
+                            }
+                            MouseArea { anchors.fill: parent; enabled: libraries!==1; onClicked: root.probe(index ? (checked ? Action.DisableTurns : Action.EnableTurns) : Action.MapEta+(checked ? 0 : 1)) }
+                        }
                     }
-                    MouseArea { anchors.fill: parent; enabled: libraries!==1; onClicked: root.probe(Action.MapEta+(mapEta ? 0 : 1)) }
                 }
                 Rectangle {
                     objectName: "mapSong"
@@ -429,7 +450,7 @@ Item {
                 Text {
                     objectName: "mapWords"
                     x: 22; width: parent.width-44; wrapMode: Text.WordWrap; font.pixelSize: 19; color: secondary
-                    text: "The song changes at once, the rest the next time the iPhone connects. Waze ignores the zoom."
+                    text: hudTurns ? turnWords : "The song changes at once, the rest the next time the iPhone connects. Waze ignores the zoom."
                 }
             }
         }

@@ -99,6 +99,25 @@ static unsigned openWall() {
     add(wall::In4,6,true,7000,1,false);
     return e;
 }
+// ---- the iPhone's turns on the cable (turns.h): their program runs beside us for as long as they are chosen. One that has died is begun again, a few times
+static bool calling() { for(auto &s:shared::area->sound) if(s.on && s.call) return true; return false; }
+static wchar_t app[260];                                  // the folder with our programs
+static void keepTurns() {
+    static unsigned at,times; auto &t=shared::area->turns; const unsigned now=GetTickCount();
+    if(!t.want) { times=0; return; }
+    if(sock::four || shared::turning() || (at && (int)(now-at)<20000)) return;
+    if(times>=5) { t.state=shared::Gone; return; }
+    at=now|1; ++times; t.state=shared::Starting; t.code=0;
+    static wchar_t path[320],word[]=L"turns";
+    wsprintfW(path,L"%sSensusCarPlayBluetooth.exe",app);
+    if(!ihu_spawn(path,word)) { t.code=GetLastError(); t.state=shared::Gone; ihu_log(L"[receiver] the program for the iPhone's turns did not start, error %u",t.code); }
+}
+// The next turn, for the driver display. Only while CarPlay runs, and its program has shown a sign of life a moment ago: nothing stale may stand on the windshield
+static bool nextTurn(Turn &to) {
+    if(!shared::area->turns.want || !status.now || !shared::turning(3000)) return false;
+    shared::getTurn(to);
+    return to.active!=0;
+}
 static bool early() { return GetTickCount()<180000; }
 // One receiver at a time. mend() is done after a moment. 0: another one works
 static HANDLE alone() {
@@ -136,23 +155,18 @@ static int work(bool byRadio) {
     ihu_log_end();
     path(file,base,L"odbiornik.txt");
     // The reports of the last three runs stay, or the next start would wipe out what went wrong.
-    { static const wchar_t *const names[]={L"odbiornik.txt",L"odbiornik-1.txt",L"odbiornik-2.txt",L"odbiornik-3.txt"}; static wchar_t from[320],to[320];
-      auto move=(BOOL(*)(const wchar_t*,const wchar_t*))GetProcAddressW(LoadLibraryW(L"coredll.dll"),L"MoveFileW");
-      path(to,base,names[3]); DeleteFileW(to);
-      for(int i=2;i>=0;i--) { path(from,base,names[i]); path(to,base,names[i+1]); if(move) move(from,to); }
-      DeleteFileW(file); }
+    aside(base,receiverReports);
     ihu_log_to_file(file);
     begun=GetTickCount();
-    ihu_log(L"[receiver] SensusCarPlay 1.0.21-beta%s, %u s after the radio",byRadio ? L", started by the radio" : L"",begun/1000);
-    static const wchar_t *const reports[]={L"odbiornik.txt",L"odbiornik-1.txt",L"odbiornik-2.txt",L"odbiornik-3.txt"};
-    live::begin(base,reports,4,0);
+    ihu_log(L"[receiver] SensusCarPlay 1.0.21-hud6%s, %u s after the radio",byRadio ? L", started by the radio" : L"",begun/1000);
+    live::begin(base,receiverReports,4,0);
     source::repair(base);                                 // a wireless test cut short may have left the car's internet switched; put it back
     if(byRadio) ihu_log(L"[service] %u words, %s; its window was seen to open before: %u",(unsigned)service::argc,service::state==1 ? L"reported to the radio" : service::state ? L"NOT reported" : L"the radio's Qt does not come back",(unsigned)boot::proof);
     const bool old=boot::update();
     unsigned looked=begun,nowAt=0;
     status.magic=Magic; status.run=begun; status.step=StepStart;
     if(!shared::open()) status.problem=5;
-    else { shared::clear(); shared::hush(); shared::area->stop=shared::area->wantMain=shared::area->calls=shared::area->source=shared::area->routed=shared::area->asked=shared::area->opened=shared::area->reloaded=0; shared::area->status=status; sock::four=shared::area->air.on!=0; }
+    else { shared::clear(); shared::hush(); shared::area->stop=shared::area->wantMain=shared::area->calls=shared::area->source=shared::area->routed=shared::area->asked=shared::area->opened=shared::area->reloaded=0; shared::area->turns.want=boot::there(boot::in(base,L"hud-on")); shared::area->turns.state=shared::area->turns.hold=shared::area->turns.off=0; shared::area->status=status; sock::four=shared::area->air.on!=0; }
     if(sock::four) ihu_log(L"[receiver] without a cable");
     if(status.problem) ;
     else if(!sock::start()) status.problem=1;
@@ -164,7 +178,7 @@ static int work(bool byRadio) {
         if(!open) status.problem=3;
     }
     plane::begin(base);
-    release::begin(base);
+    release::begin(base); release::hold=[] { return shared::turning() && shared::area->turns.hold && !calling(); };
     fourth::begin(base); reopen::opens=fourth::opened; reopen::reload=fourth::reload; present::fourthTile=fourth::step; present::mediaTile=&fourth::media; present::ourNumber=&fourth::mine; present::list=[](bool here,unsigned window,bool seen) { field::step(); choice::step(here,window,seen); }; wheel::also=choice::listen; choice::begin(base); title::begin(base); quiet::also=title::step;
     HANDLE thread[4]={};
     if(!status.problem) {
@@ -174,16 +188,17 @@ static int work(bool byRadio) {
         for(int i=0;i<20 && e && !wall::engine && early() && !shared::area->stop;i++) { ihu_log(L"[receiver] the firewall is not there yet: %x",e); Sleep(3000); e=openWall(); }
         status.wall=e ? e : 1;
         night::prime(base);
-        cluster::home=base; under::hud=&shared::area->hud; quiet::silent=cluster::one(cluster::Song)==cluster::Silent; quiet::calm=cluster::one(cluster::Song)==1;
+        cluster::home=base; under::hud=&shared::area->hud; under::turns=nextTurn; under::guided=&shared::area->turns.want; quiet::silent=cluster::one(cluster::Song)==cluster::Silent; quiet::calm=cluster::one(cluster::Song)==1;
         session::begin(status,boot::there(boot::in(base,L"tile-video")));
         hw::source={mapOver,mapPaused,mapPeek,mapPop,mapWant};
         finder::status=&status; finder::door=session::port[session::Control];
         DWORD (*const work[4])(void*)={finder::run,hw::run,dim::run,quiet::run};
+        memcpy(shared::area->air.number,pairing::me.mac,6);   // turns.h gives it as well
         if(sock::four) {
             // The phone hears of us over Bluetooth, from the other program.
             auto &a=shared::area->air;
             a.port=session::port[session::Control];
-            memcpy(a.id,pairing::me.id,sizeof a.id); memcpy(a.mac,session::macText,sizeof a.mac); memcpy(a.number,pairing::me.mac,6);
+            memcpy(a.id,pairing::me.id,sizeof a.id); memcpy(a.mac,session::macText,sizeof a.mac);
             __atomic_store_n(&a.known,1u,__ATOMIC_RELEASE);
         }
         // On the cable the phone is looked for in Bonjour, without it among the guests of the hotspot.
@@ -205,6 +220,9 @@ static int work(bool byRadio) {
             // The phone has come, and not only after a short break: with "Start with the car" the app is opened, if it is not.
             if(status.now) { if((!nowAt || t-nowAt>10000) && boot::wanted(base)) reopen::arrived=1; nowAt=t|1; }
             if(session::letGo) { session::letGo=0; release::asked=1; }
+            // A call waits until the car's Bluetooth has let go (voice.h), so that is said before present.h gets to it
+            if(release::held && calling() && !shared::area->letting) shared::area->letting=t|1;
+            shared::area->turns.off=release::gone; shared::area->turns.face=under::face;
             if(session::carWanted) { session::carWanted=0; home::asked=1; }
             shared::area->source=quiet::source;
             // The decoder has given up: the phone is still heard, but its last map would stay in front of the driver
@@ -213,7 +231,9 @@ static int work(bool byRadio) {
             status.ms=t-begun;
             status.decoded=hw::motion.decoded.get(); status.decoder=hw::ended.get(); status.drawn=dim::drawn; status.display=dim::code;
             shared::area->status=status;
+            keepTurns();
         }
+        shared::area->turns.want=0;
         if(!leave) ihu_log(L"[receiver] stopped by the app");
         shared::area->hud=0;
         finder::stop=call::stop=over=1; route::over=1; quiet::shown=0; wheel::over=present::over=1;
@@ -226,6 +246,8 @@ static int work(bool byRadio) {
         // While quiet.h still has the radio's functions open
         under::over=1;
         if(below) { if(WaitForSingleObject(below,5000)) ihu_log(L"[under] it does not end"); CloseHandle(below); }
+        // Its program says goodbye to the phone. An update could not replace it while it runs
+        for(int i=0;i<50 && shared::turning(3000);i++) Sleep(100);
         quiet::over=1;
         // The display first: it is wiped before anything else goes.
         for(int i=3;i>=0;i--) if(thread[i]) { if(WaitForSingleObject(thread[i],8000)) ihu_log(L"[receiver] thread %d does not end",i); CloseHandle(thread[i]); }
@@ -244,7 +266,6 @@ static int work(bool byRadio) {
     return 0;
 }
 // ---- started by the radio (boot.h, service.h): the radio's Qt has the first thread, the receiver the second, and the third looks after both
-static wchar_t app[260];
 static bool may; static volatile unsigned worked;
 static DWORD serve(void*) {
     for(int i=0;i<100 && !service::state;i++) Sleep(100);

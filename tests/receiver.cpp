@@ -28,7 +28,7 @@ DWORD GetLastError() { return last; } void SetLastError(DWORD e) { last=e; }
 static std::wstring format(const wchar_t *f,va_list v) { std::wstring o; for(;*f;f++) { if(*f!='%') { o+=*f; continue; } switch(*++f) { case 's': o+=va_arg(v,const wchar_t*); break; case 'u': o+=std::to_wstring(va_arg(v,unsigned)); break; case 'd': o+=std::to_wstring(va_arg(v,int)); break; case 'x': { wchar_t b[16]; swprintf(b,16,L"%x",va_arg(v,unsigned)); o+=b; break; } default: assert(0); } } return o; }
 int wsprintfW(wchar_t *o,const wchar_t *f,...) { va_list v; va_start(v,f); auto s=format(f,v); va_end(v); wcscpy(o,s.c_str()); return (int)s.size(); }
 void ihu_log(const wchar_t *f,...) { va_list v; va_start(v,f); auto s=format(f,v); va_end(v); std::lock_guard<std::recursive_mutex> l(m); for(wchar_t c:s) said+=(char)c; said+='\n'; }
-void ihu_log_to_file(const wchar_t *p) { disk[p]={'x'}; } void ihu_log_end() {} static wchar_t word_[]=L"by-app"; wchar_t *ihu_cmdline=word_; BOOL TerminateProcess(HANDLE,DWORD) { abort(); }
+void ihu_log_to_file(const wchar_t *p) { disk[p]={'x'}; } void ihu_log_end() {} static wchar_t word_[]=L"by-app"; wchar_t *ihu_cmdline=word_; static int spawned; static bool startable=true; BOOL ihu_spawn(const wchar_t *p,wchar_t *w) { assert(std::wstring(p).find(L"SensusCarPlayBluetooth.exe")!=std::wstring::npos && std::wstring(w)==L"turns"); ++spawned; return startable; } BOOL TerminateProcess(HANDLE,DWORD) { abort(); }
 struct File { std::wstring name; size_t at; bool chip; }; static std::map<HANDLE,File> open_; static size_t handles=100; static unsigned char reg; static Bytes certificate,challenge,signature; static int signs,busy; static DWORD signing; static bool atWork;
 static Bytes slurp(const std::string &p) { std::ifstream f(p,std::ios::binary); return Bytes(std::istreambuf_iterator<char>(f),{}); }
 HANDLE CreateFileW(const wchar_t *n,DWORD,DWORD,void*,DWORD how,DWORD,HANDLE) { std::lock_guard<std::recursive_mutex> l(m); std::wstring s=n; const bool c=s==L"IPD1:"; if(!s.compare(0,5,L"\\UH0\\")) return INVALID_HANDLE_VALUE; if(!c) { if(how==CREATE_ALWAYS) disk[s].clear(); else if(!disk.count(s)) return INVALID_HANDLE_VALUE; } HANDLE h=(HANDLE)++handles; open_[h]={s,0,c}; return h; }
@@ -106,7 +106,13 @@ int main(int c,char **v) {
     if(c>1 && !strcmp(v[1],"mend")) {
         // A receiver was killed: started once more it only puts back what that one has left, behind its report, and nothing else begins
         static wchar_t w[]=L"by-app mend"; ihu_cmdline=w; disk[Data+L"plane.own"]=Bytes(4,1); disk[Data+L"odbiornik-1.txt"]=Bytes(6,1);
-        assert(!ihu_main()); puts(said.c_str()); assert(!disk.count(Data+L"plane.own") && disk[Data+L"odbiornik-1.txt"].size()==6 && !disk.count(Data+L"odbiornik-2.txt") && !shared::area && rules.empty() && workers.empty() && said.find("is gone without its end")!=said.npos && said.find("[choice]")!=said.npos && open_.empty()); puts("OK"); return 0;
+        assert(!ihu_main()); puts(said.c_str()); assert(!disk.count(Data+L"plane.own") && disk[Data+L"odbiornik-1.txt"].size()==6 && !disk.count(Data+L"odbiornik-2.txt") && !shared::area && rules.empty() && workers.empty() && said.find("is gone without its end")!=said.npos && said.find("[choice]")!=said.npos && open_.empty());
+        // The turns of the iPhone: one is shown only if it is chosen, CarPlay runs, and its program was alive a moment ago. That one is started if it is chosen, and five times at most
+        static shared::Area room; shared::area=&room; auto &a=room.turns; static Turn t; memset(&t,0,sizeof t); t.active=1; shared::putTurn(t);
+        for(int k=0;k<16;k++) { a.want=k&1; status.now=k&2; a.at=k&4 ? GetTickCount()|1 : k&8 ? (GetTickCount()-3500)|1 : 0; assert(nextTurn(t)==((k&7)==7)); } status.now=1; a.want=1; a.at=GetTickCount()|1; t.active=0; shared::putTurn(t); assert(!nextTurn(t));
+        a.at=0; a.want=0; keepTurns(); assert(!spawned); a.want=1; for(int i=0;i<1300;i++) { keepTurns(); Sleep(100); } assert(spawned==5 && a.state==shared::Gone); a.want=0; keepTurns(); a.want=1; startable=false; Sleep(20000); SetLastError(2); keepTurns(); assert(spawned==6 && a.code && a.state==shared::Gone); sock::four=true; Sleep(20000); keepTurns(); assert(spawned==6); sock::four=false;
+        room.sound[1].on=1; assert(!calling()); room.sound[1].call=1; assert(calling());
+        puts("OK"); return 0;
     }
     if(c>1 && !strcmp(v[1],"slow")) {
         // A phone that stops reading: a send is given up after two seconds, and the session with it. One that is only slow gets everything

@@ -3,6 +3,7 @@
 // and how far the receiver is. Both open it by name; it lives while one of them does.
 #include "status.h"
 #include "queue.h"
+#include "turn.h"
 namespace shared {
 // Sound on its way: one side puts, the other takes. turn goes up with every new stream.
 struct Sound { enum : unsigned { Size=1u<<16 }; unsigned turn,on,kind,call,rate,channels,in,out; short data[Size]; };    // kind: 1 music, 2 speech, 3 other
@@ -52,10 +53,31 @@ struct Area {
     unsigned micMode;                                     // the microphone is set up for a call (voice.h); to be undone
     unsigned borrowed;                                    // for which kind of sound the radio holds its own back (lent.h); to be given back
     unsigned hud;                                         // when the driver asked for the test of the HUD (under.h), 0: it does not run, or is to end
+    // The iPhone's turns on the cable (turns.h). want: the setting; at: the last sign of their program, 0: it does not run; state: how far it is, for the screen, with a number to it (code);
+    // hold: the car's Bluetooth is to keep the phone (release.h); off: it has let it go; face: what the driver display does with them (under.h); next: the next turn, whole while seq is even
+    struct { unsigned want,at,state,code,hold,off,face,seq; Turn next; } turns;
     unsigned micRate,micIn,micOut; short mic[MicSize];   // micRate: 0, the phone does not listen
     unsigned theme;                                      // app -> receiver: 0 before startup, 1 light, 2 dark
 };
 static Area *area;
+// The states of the turns; main.qml has the words for them
+enum Turns : unsigned { NoTurns, Starting, Waiting, Linked, Coming, Refused, NoService, Off, Stalled, Gone };
+// The program for the turns runs. One that has died holds nothing up for long
+static inline bool turning(unsigned most=15000) { const unsigned at=area ? area->turns.at : 0; return at && (int)(GetTickCount()-at)<(int)most; }
+static inline void putTurn(const Turn &t) {
+    auto &a=area->turns; const unsigned s=a.seq|1;
+    __atomic_store_n(&a.seq,s,__ATOMIC_RELAXED); __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    a.next=t;
+    __atomic_store_n(&a.seq,s+1,__ATOMIC_RELEASE);
+}
+// false: it is just being written
+static inline bool getTurn(Turn &to) {
+    auto &a=area->turns; static Turn t; const unsigned s=__atomic_load_n(&a.seq,__ATOMIC_ACQUIRE);
+    if(s&1) return false;
+    t=a.next; __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if(__atomic_load_n(&a.seq,__ATOMIC_RELAXED)!=s) return false;
+    to=t; return true;
+}
 // Use a spare queue word and the unused time field of each picture. Low
 // bits identify the layout, higher bits distinguish a quick round trip.
 static inline unsigned tag() { return area ? __atomic_load_n(&area->queue[5],__ATOMIC_ACQUIRE) : 0; }
@@ -71,7 +93,7 @@ static bool open() {
     auto create=lib ? (HANDLE(*)(HANDLE,void*,DWORD,DWORD,DWORD,const wchar_t*))GetProcAddressW(lib,L"CreateFileMappingW") : 0;
     auto map=lib ? (void*(*)(HANDLE,DWORD,DWORD,DWORD,DWORD))GetProcAddressW(lib,L"MapViewOfFile") : 0;
     if(!create || !map) return false;
-    HANDLE h=create(INVALID_HANDLE_VALUE,0,4,0,sizeof(Area),L"SensusCarPlayArea32");
+    HANDLE h=create(INVALID_HANDLE_VALUE,0,4,0,sizeof(Area),L"SensusCarPlayArea60");
     if(h && h!=INVALID_HANDLE_VALUE) area=(Area*)map(h,6,0,0,sizeof(Area));
     if(!area) ihu_log(L"[shared] no memory, error %u",GetLastError());
     return area!=0;

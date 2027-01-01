@@ -82,7 +82,7 @@ static unsigned once(const unsigned char digest[20],unsigned char *to,unsigned r
 static unsigned sign(const unsigned char digest[20],unsigned char *to,unsigned room) {
     for(int again=0;again<3;again++) {
         unsigned where=0;
-        if(!open()) return 0;
+        if(!open()) { Sleep(300); continue; }             // another of our programs may be at it (turns.h)
         const unsigned n=once(digest,to,room,where);
         CloseHandle(port);
         if(n) return n;

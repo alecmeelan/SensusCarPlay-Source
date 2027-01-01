@@ -29,6 +29,9 @@ static unsigned run(const wchar_t *base) {
         stay=L"theme"; i=0;
         while(stay[i] && entry.cFileName[i]==stay[i]) ++i;
         if(!stay[i] && !entry.cFileName[i]) continue;
+        stay=L"hud-on"; i=0;
+        while(stay[i] && entry.cFileName[i]==stay[i]) ++i;
+        if(!stay[i] && !entry.cFileName[i]) continue;
         stay=L"map-view"; i=0;
         while(stay[i] && entry.cFileName[i]==stay[i]) ++i;
         if(!stay[i] && !entry.cFileName[i]) continue;
