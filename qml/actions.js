@@ -11,6 +11,8 @@ var DisableAutoStart = 8;
 var MediaOutput = 9;
 var LegacyOutput = 10;
 
+var HudTest = 13;
+
 var EnableLiveTile = 14;
 var DisableLiveTile = 15;
 
